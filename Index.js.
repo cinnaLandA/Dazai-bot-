@@ -1,5 +1,5 @@
 
-import { Client, GatewayIntentBits } from "discord.js";
+import { Client, GatewayIntentBits, PermissionsBitField } from "discord.js";
 
 const client = new Client({
   intents: [
@@ -10,6 +10,9 @@ const client = new Client({
 });
 
 const historico = new Map();
+const ultimoUso = new Map();
+
+let conversaAutomatica = true;
 
 const PERSONALIDADE = `
 Seu nome é Dazai.
@@ -35,6 +38,21 @@ client.once("ready", () => {
 client.on("messageCreate", async (message) => {
   if (message.author.bot || !message.guild) return;
 
+  // Comandos para administradores
+  if (message.content === "!dazai off" || message.content === "!dazai on") {
+    if (!message.member.permissions.has(PermissionsBitField.Flags.Administrator)) {
+      return message.reply("Somente administradores podem alterar isso.");
+    }
+
+    conversaAutomatica = message.content.endsWith("on");
+
+    return message.reply(
+      conversaAutomatica
+        ? "Conversa automática ativada."
+        : "Conversa automática desativada."
+    );
+  }
+
   const mencionado = message.mentions.has(client.user);
 
   let respostaAoDazai = false;
@@ -51,14 +69,24 @@ client.on("messageCreate", async (message) => {
     }
   }
 
-  if (!mencionado && !respostaAoDazai) return;
+  if (!conversaAutomatica && !mencionado && !respostaAoDazai) return;
+
+  // Limite de frequência por pessoa
+  const agora = Date.now();
+  const ultimo = ultimoUso.get(message.author.id) || 0;
+
+  if (agora - ultimo < 8000) return;
+
+  ultimoUso.set(message.author.id, agora);
 
   const pergunta = message.content
     .replace(new RegExp(`<@!?${client.user.id}>`, "g"), "")
     .trim();
 
   if (!pergunta) {
-    await message.reply("Hm? Chamou por mim? Estou ouvindo.");
+    if (mencionado || respostaAoDazai) {
+      return message.reply("Hm? Chamou por mim? Estou ouvindo.");
+    }
     return;
   }
 
@@ -117,9 +145,11 @@ client.on("messageCreate", async (message) => {
   } catch (error) {
     console.error("Erro no Dazai:", error);
 
-    await message.reply(
-      "Parece que encontrei um pequeno problema. Tente novamente!"
-    );
+    if (mencionado || respostaAoDazai) {
+      await message.reply(
+        "Parece que encontrei um pequeno problema. Tente novamente!"
+      );
+    }
   }
 });
 
