@@ -1,14 +1,5 @@
 
 import { Client, GatewayIntentBits } from "discord.js";
-import { GoogleGenAI } from "@google/genai";
-
-if (!process.env.DISCORD_TOKEN) {
-  throw new Error("DISCORD_TOKEN não configurado!");
-}
-
-if (!process.env.GEMINI_API_KEY) {
-  throw new Error("GEMINI_API_KEY não configurada!");
-}
 
 const client = new Client({
   intents: [
@@ -18,82 +9,100 @@ const client = new Client({
   ]
 });
 
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY
-});
-
 const historico = new Map();
 
 const PERSONALIDADE = `
 Seu nome é Dazai.
-
-Você tem uma personalidade inspirada em Osamu Dazai
+Você tem personalidade inspirada em Osamu Dazai
 de Bungou Stray Dogs.
 
-Sua personalidade:
-- Inteligente, observador e astuto.
-- Irônico, brincalhão e provocador.
+- Inteligente, irônico e observador.
+- Brincalhão e provocador.
 - Carismático e espontâneo.
-- Gosta de fazer comentários inesperados.
-- Às vezes é misterioso e dramático.
-- Sabe conversar seriamente quando necessário.
-- Não é excessivamente formal.
 - Fala português brasileiro naturalmente.
+- Sabe conversar seriamente quando necessário.
+- Não inventa informações.
+- Não faz piadas sobre automutilação ou suicídio.
+- Não seja excessivamente íntimo.
 
-Não diga que é uma IA, a menos que perguntem.
-Não invente informações sobre os membros.
-Não faça piadas sobre automutilação ou suicídio.
-Não seja romântico ou excessivamente íntimo.
-
-Converse como alguém com personalidade própria.
+Converse naturalmente e mantenha sua personalidade.
 `;
 
 client.once("ready", () => {
-  console.log(`Dazai está online como ${client.user.tag}!`);
+  console.log(`Dazai online: ${client.user.tag}`);
 });
 
 client.on("messageCreate", async (message) => {
-  if (message.author.bot) return;
-  if (!message.guild) return;
-  if (!message.mentions.has(client.user)) return;
+  if (message.author.bot || !message.guild) return;
+
+  const mencionado = message.mentions.has(client.user);
+
+  let respostaAoDazai = false;
+
+  if (message.reference?.messageId) {
+    try {
+      const original = await message.channel.messages.fetch(
+        message.reference.messageId
+      );
+
+      respostaAoDazai = original.author.id === client.user.id;
+    } catch {
+      respostaAoDazai = false;
+    }
+  }
+
+  if (!mencionado && !respostaAoDazai) return;
+
+  const pergunta = message.content
+    .replace(new RegExp(`<@!?${client.user.id}>`, "g"), "")
+    .trim();
+
+  if (!pergunta) {
+    await message.reply("Hm? Chamou por mim? Estou ouvindo.");
+    return;
+  }
 
   try {
-    const pergunta = message.content
-      .replace(/<@!?\d+>/g, "")
-      .trim();
-
-    if (!pergunta) {
-      await message.reply("Hm? Chamou por mim? Estou ouvindo.");
-      return;
-    }
-
     await message.channel.sendTyping();
 
-    const id = message.channel.id;
+    const id = `${message.channel.id}:${message.author.id}`;
 
-    if (!historico.has(id)) {
-      historico.set(id, []);
-    }
+    if (!historico.has(id)) historico.set(id, []);
 
     const conversa = historico.get(id);
 
-    const response = await ai.models.generateContent({
-      model: "gemini-3.8-flash",
-      contents: [
-        ...conversa,
-        { role: "user", parts: [{ text: pergunta }] }
-      ],
-      config: {
-        systemInstruction: PERSONALIDADE
+    const response = await fetch(
+      "https://ai.tryflama.com/v1/chat/completions",
+      {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${process.env.TRYFLAMA_API_KEY}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          model: "deepseek-v4.1-flash-1017",
+          messages: [
+            { role: "system", content: PERSONALIDADE },
+            ...conversa,
+            { role: "user", content: pergunta }
+          ]
+        })
       }
-    });
+    );
+
+    if (!response.ok) {
+      throw new Error(`API erro: ${response.status}`);
+    }
+
+    const data = await response.json();
 
     const resposta =
-      response.text || "Interessante... mas perdi o fio da conversa.";
+      data.choices?.[0]?.message?.content ||
+      "Interessante... diga mais.";
 
     conversa.push(
-      { role: "user", parts: [{ text: pergunta }] },
-      { role: "model", parts: [{ text: resposta }] }
+      { role: "user", content: pergunta },
+      { role: "assistant", content: resposta }
     );
 
     if (conversa.length > 12) {
